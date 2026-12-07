@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         匠人潔淨社 AI 開單
 // @namespace    https://pestkillerhk.com/
-// @version      0.1.16
+// @version      0.1.17
 // @description  WhatsApp Web 對話加「AI 開單」掣：自己填姐姐支出／組別／監工，連同對話送去 n8n。預設「預覽模式」，唔會送出任何嘢。
 // @match        https://web.whatsapp.com/*
 // @grant        GM_getValue
@@ -32,14 +32,16 @@
     { key: 'jeff', id: 17, label: 'Jeff😈' },
     { key: 'driver', id: 25, label: '🚐魷魚（外判司機）' },
     { key: 'clean', id: 9, label: '清🧹（家居清潔，冇負責人）' },
+    { key: 'aircon', id: 6, label: '冷❄️（外判冷氣）' },
   ];
+  const AIRCON_KEY = 'aircon';      // 揀冷❄️ 時外判支出預設叫「冷氣」（外判單過數提醒靠呢個名）
   const PEST_WORKERS = ['sam', 'sing', 'jeff'];   // 害蟲防治預約可以揀嘅師傅
   const SALES = [                 // 營業代表（CRM 用戶 ID）
     { id: 1, label: 'Austin' },
     { id: 7, label: 'Candy' },
   ];
   const ALLOWED_WEBHOOK_PREFIX = 'https://pestkiller.app.n8n.cloud/';
-  const VERSION = '0.1.16';
+  const VERSION = '0.1.17';
   const MAX_MESSAGES = 300;         // 最多讀幾多則
   const MAX_DAYS = 60;              // 最多讀返幾多日
   const MAX_TEXT = 2000;
@@ -628,12 +630,27 @@
     const typeSel = el('select', null, [
       el('option', { value: 'normal', text: '一般清潔（姐姐人工自己填金額）' }),
       el('option', { value: 'home', text: '家居清潔（姐姐人工 $' + HOME_RATE + '／小時，最少 ' + HOME_MIN_HOURS + ' 小時）' }),
-      el('option', { value: 'pest', text: '只做害蟲防治（冇清潔、冇姐姐）' }),
+      el('option', { value: 'single', text: '單項服務（冇姐姐：冷氣、地氈、梳化、滅蟲、通渠…）' }),
     ]);
     const workerHint = el('div', { class: 'cl-info' });
     const rowsLabel = el('label', { text: '姐姐支出（每次上門一行）' });
     const isHome = () => typeSel.value === 'home';
-    const isPestOnly = () => typeSel.value === 'pest';
+    const isSingle = () => typeSel.value === 'single';
+    // 單項服務（冇姐姐）：一個預約，自己揀師傅；可以填一行外判支出（例如冷❄️ 嘅「冷氣」）
+    const singleSel = el('select', null, [el('option', { value: '', text: '請選擇' })]
+      .concat(WORKERS.filter(w => w.key !== 'clean').map(w => el('option', { value: w.key, text: w.label }))));
+    const singleDate = el('input', { type: 'date', title: '上門日期' });
+    const singleTime = el('input', { type: 'time', title: '上門時間' });
+    const extName = el('input', { type: 'text', placeholder: '支出名稱（例如：冷氣）' });
+    const extAmt = el('input', { type: 'number', min: '0', step: '1', placeholder: '金額' });
+    singleSel.addEventListener('change', () => { if (singleSel.value === AIRCON_KEY && !extName.value.trim()) extName.value = '冷氣'; });
+    const singleBox = el('div', { class: 'cl-pest', style: 'display:none' }, [
+      el('label', { text: '負責師傅' }), singleSel,
+      el('label', { text: '上門日期同時間' }),
+      el('div', { class: 'cl-two' }, [singleDate, singleTime]),
+      el('label', { text: '外判支出（可以唔填；冷❄️ 嘅單請填「冷氣」同金額）' }),
+      el('div', { class: 'cl-two' }, [extName, extAmt]),
+    ]);
     // 害蟲防治：同一張發票另加一個師傅預約；清潔可以暫時未定日期
     const pestChk = el('input', { type: 'checkbox' });
     const pestSel = el('select', null, [el('option', { value: '', text: '請選擇' })]
@@ -650,7 +667,7 @@
     ]);
     const pestChkLabel = el('label', { class: 'cl-check' }, [pestChk, '🐜 另加害蟲防治預約（同一張發票，師傅另外到場）']);
     const pestBox = el('div', { class: 'cl-pest' }, [pestChkLabel, pestInner]);
-    const isPending = () => !isPestOnly() && pestChk.checked && pendChk.checked;
+    const isPending = () => !isSingle() && pestChk.checked && pendChk.checked;
     // 家居清潔＋其他服務（混合單）：姐姐一個預約、師傅另一個預約
     const mixChk = el('input', { type: 'checkbox' });
     const techSel = el('select', null, [el('option', { value: '', text: '請選擇' })]
@@ -721,12 +738,12 @@
       rowsBox.appendChild(row);
       row.clRefresh();
     }
-    const cleanParts = [];   // 只做滅蟲時要收埋嘅清潔欄（喺下面砌面板時填入）
+    const cleanParts = [];   // 單項服務時要收埋嘅清潔欄（喺下面砌面板時填入）
     function applyPest() {
-      const on = isPestOnly() || pestChk.checked;
-      pestChkLabel.style.display = isPestOnly() ? 'none' : '';
+      pestBox.style.display = isSingle() ? 'none' : '';
+      singleBox.style.display = isSingle() ? '' : 'none';
+      const on = !isSingle() && pestChk.checked;
       pestInner.style.display = on ? '' : 'none';
-      pendLabel.style.display = isPestOnly() ? 'none' : '';
       if (!on) pendChk.checked = false;
       if (isHome()) mixBox.style.display = isPending() ? 'none' : '';   // 清潔未定就唔使揀師傅第二個預約
     }
@@ -735,14 +752,14 @@
     function applyType() {
       while (rowsBox.firstChild) rowsBox.removeChild(rowsBox.firstChild);
       addRow();
-      cleanParts.forEach(n => { n.style.display = isPestOnly() ? 'none' : ''; });
+      cleanParts.forEach(n => { n.style.display = isSingle() ? 'none' : ''; });
       applyPest();
-      if (isPestOnly()) {
+      if (isSingle()) {
         if (workerSel.value === 'clean') workerSel.value = '';
         teamSel.value = '';
         mixChk.checked = false; techBox.style.display = 'none'; mixBox.style.display = 'none';
         workerHint.textContent = '';
-        noteIn.placeholder = '（可以唔填）補充俾 AI 嘅資料，例如：滅床蝨報價 $1800、兩次';
+        noteIn.placeholder = '（可以唔填）補充俾 AI 嘅資料，例如：洗兩部分體冷氣 $1300';
       } else if (isHome()) {
         workerSel.value = 'clean';                 // 家居清潔冇負責人：預設清🧹，照樣可以自己改
         rowsLabel.textContent = '姐姐支出（每次上門一行：鐘數 × 幾多位姐姐，開始時間可以唔填）';
@@ -830,9 +847,9 @@
       const errs = [];
       const phone = digits(phoneIn.value);
       if (phone.length < 8) errs.push('請填客人電話');
-      const pestOnly = isPestOnly(), pending = isPending();
-      if (!pestOnly && !pending && !teamSel.value) errs.push('請揀姐姐組別');
-      if (!pestOnly && !pending && !workerSel.value) errs.push('請揀職工');
+      const single = isSingle(), pending = isPending();
+      if (!single && !pending && !teamSel.value) errs.push('請揀姐姐組別');
+      if (!single && !pending && !workerSel.value) errs.push('請揀職工');
       const cName = contactNameIn.value.trim();
       const cPhone = digits(contactPhoneIn.value);
       if ((cName || cPhone) && !(cName && cPhone.length >= 8)) errs.push('當日聯絡人要齊稱呼同電話（唔使就兩格都留空）');
@@ -844,11 +861,18 @@
         if (r.err) { errs.push(r.err); return; }
         expenses.push(Object.assign({ visit: expenses.length + 1, name: '姐姐人工(' + teamSel.value + ')' }, r));
       });
-      if (pestOnly) expenses.length = 0;   // 只做滅蟲：冇支出
-      if (expenses.length && !teamSel.value) errs.push('填咗姐姐支出就要揀姐姐組別');
+      if (single) {                         // 單項服務：冇姐姐支出，只有（可選）一行外判支出
+        expenses.length = 0;
+        const en = extName.value.trim();
+        const ea = Number(extAmt.value);
+        if (extAmt.value !== '' && !(ea > 0)) errs.push('外判支出金額要大過 0');
+        else if (ea > 0 && !en) errs.push('外判支出要填名稱（例如：冷氣）');
+        else if (ea > 0) expenses.push({ visit: 1, name: en, amount: Math.round(ea) });
+      }
+      if (!single && expenses.length && !teamSel.value) errs.push('填咗姐姐支出就要揀姐姐組別');
       if (isHome() && !pending && !expenses.length) errs.push('家居清潔請填鐘數');
       let pest = null;
-      if (pestOnly || pestChk.checked) {
+      if (!single && pestChk.checked) {
         const pw = WORKERS.find(x => x.key === pestSel.value);
         if (!pw) errs.push('請揀滅蟲師傅');
         if (!pestDate.value) errs.push('請填滅蟲日期');
@@ -863,7 +887,16 @@
         if (tw && techTime.value) tech = { worker: { id: tw.id, name: tw.label.replace(/（.*$/, '') }, date: techDate.value || null, time: techTime.value };
       }
       if (errs.length) return { errs };
-      const w = pestOnly ? null : WORKERS.find(x => x.key === workerSel.value);
+      let sv = null;
+      if (single) {
+        const sw = WORKERS.find(x => x.key === singleSel.value);
+        if (!sw) errs.push('請揀負責師傅');
+        if (!singleDate.value) errs.push('請填上門日期');
+        if (!singleTime.value) errs.push('請填上門時間');
+        if (sw && singleDate.value && singleTime.value) sv = { worker: { id: sw.id, name: sw.label.replace(/（.*$/, '') }, date: singleDate.value, time: singleTime.value };
+        if (errs.length) return { errs };
+      }
+      const w = single ? null : WORKERS.find(x => x.key === workerSel.value);
       const s = SALES.find(x => String(x.id) === salesSel.value);
       return {
         payload: {
@@ -883,10 +916,11 @@
           phones_in_chat: chat.numbers,
           form: {
             sales: { id: s.id, name: s.label },
-            job_type: pestOnly ? 'pest' : (isHome() ? 'home' : 'normal'),
-            team: pestOnly ? '' : teamSel.value,
+            job_type: single ? 'single' : (isHome() ? 'home' : 'normal'),
+            team: single ? '' : teamSel.value,
             worker: w ? { id: w.id, name: w.label.replace(/（.*$/, '') } : null,
             pest_visit: pest,
+            single_visit: sv,
             cleaning_pending: pending,
             day_contact: cName ? { name: cName, phone: cPhone } : null,
             tech_visit: tech,
@@ -904,7 +938,7 @@
       if (r.errs) { say('cl-err', r.errs.join('\n')); return; }
       GM_setValue('last_sales', salesSel.value);
       const f = r.payload.form;
-      const noExp = (f.expenses.length === 0 && f.job_type !== 'pest') ? '\n（留意：未填姐姐支出，張單會冇姐姐人工' + (f.cleaning_pending ? '；之後加清潔預約時記得補返支出同標題波點' : '') + '）' : '';
+      const noExp = (f.expenses.length === 0 && f.job_type !== 'single') ? '\n（留意：未填姐姐支出，張單會冇姐姐人工' + (f.cleaning_pending ? '；之後加清潔預約時記得補返支出同標題波點' : '') + '）' : '';
 
       if (previewReason()) {
         out.style.display = 'block';
@@ -958,6 +992,7 @@
       el('label', { text: '單類型' }), typeSel,
       ...cleanBlock,
       pestBox,
+      singleBox,
       el('label', { text: '補充' }), noteIn,
       msgBox, out,
       el('div', { class: 'cl-btns' }, [el('button', { type: 'button', text: '關閉', onclick: close }), el('button', { type: 'button', text: '－ 縮細睇對話', onclick: () => minimize() }), sendBtn]),
