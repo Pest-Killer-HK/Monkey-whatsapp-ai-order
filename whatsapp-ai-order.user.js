@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         匠人潔淨社 AI 開單
 // @namespace    https://pestkillerhk.com/
-// @version      0.1.17
+// @version      0.1.18
 // @description  WhatsApp Web 對話加「AI 開單」掣：自己填姐姐支出／組別／監工，連同對話送去 n8n。預設「預覽模式」，唔會送出任何嘢。
 // @match        https://web.whatsapp.com/*
 // @grant        GM_getValue
@@ -41,7 +41,7 @@
     { id: 7, label: 'Candy' },
   ];
   const ALLOWED_WEBHOOK_PREFIX = 'https://pestkiller.app.n8n.cloud/';
-  const VERSION = '0.1.17';
+  const VERSION = '0.1.18';
   const MAX_MESSAGES = 300;         // 最多讀幾多則
   const MAX_DAYS = 60;              // 最多讀返幾多日
   const MAX_TEXT = 2000;
@@ -994,6 +994,7 @@
       pestBox,
       singleBox,
       el('label', { text: '補充' }), noteIn,
+      el('div', { class: 'cl-info', text: '💡 有特別要俾姐姐睇嘅備註，可以每行開頭寫 [姐姐:]，嗰行就會出現喺派單群組。例如：[姐姐:] 客人有狗，到咗先打電話' }),
       msgBox, out,
       el('div', { class: 'cl-btns' }, [el('button', { type: 'button', text: '關閉', onclick: close }), el('button', { type: 'button', text: '－ 縮細睇對話', onclick: () => minimize() }), sendBtn]),
     ]);
