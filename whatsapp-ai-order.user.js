@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         匠人潔淨社 AI 開單
 // @namespace    https://pestkillerhk.com/
-// @version      0.1.18
+// @version      0.1.19
 // @description  WhatsApp Web 對話加「AI 開單」掣：自己填姐姐支出／組別／監工，連同對話送去 n8n。預設「預覽模式」，唔會送出任何嘢。
 // @match        https://web.whatsapp.com/*
 // @grant        GM_getValue
@@ -41,7 +41,7 @@
     { id: 7, label: 'Candy' },
   ];
   const ALLOWED_WEBHOOK_PREFIX = 'https://pestkiller.app.n8n.cloud/';
-  const VERSION = '0.1.18';
+  const VERSION = '0.1.19';
   const MAX_MESSAGES = 300;         // 最多讀幾多則
   const MAX_DAYS = 60;              // 最多讀返幾多日
   const MAX_TEXT = 2000;
@@ -518,6 +518,7 @@
     #cl-panel .cl-head{display:flex;align-items:flex-start;gap:8px}
     #cl-panel .cl-head h3{flex:1}
     #cl-panel .cl-pest{border:1px dashed #c9a227;border-radius:6px;padding:4px 8px;margin-top:10px}
+    #cl-panel .cl-air{border:1px dashed #4a90c8;border-radius:6px;padding:4px 8px;margin-top:10px}
     #cl-panel .cl-back{background:#fff3cd;border:1px solid #e0c060;border-radius:6px;padding:6px 8px;margin:6px 0;font-size:12px;color:#7a5b00}
     #cl-panel{width:440px;max-width:94vw;max-height:92vh;overflow:auto;background:#fff;color:#111;border-radius:10px;
       padding:16px 18px;font:14px/1.5 system-ui,sans-serif}
@@ -668,6 +669,20 @@
     const pestChkLabel = el('label', { class: 'cl-check' }, [pestChk, '🐜 另加害蟲防治預約（同一張發票，師傅另外到場）']);
     const pestBox = el('div', { class: 'cl-pest' }, [pestChkLabel, pestInner]);
     const isPending = () => !isSingle() && pestChk.checked && pendChk.checked;
+    // 清潔單連冷氣：冷❄️ 同日到場 → 加做清潔預約嘅額外職工，另加一行外判支出「冷氣」
+    const airChk = el('input', { type: 'checkbox' });
+    const airVisit = el('input', { type: 'number', min: '1', step: '1', value: '1', title: '跟第幾次上門' });
+    const airAmt = el('input', { type: 'number', min: '0', step: '50', placeholder: '冷氣外判支出 $（例如 800；師傅現場收現金就留空）' });
+    const airInner = el('div', { style: 'display:none' }, [
+      el('label', { text: '跟第幾次上門（冷❄️ 會加做嗰個預約嘅額外職工）' }), airVisit,
+      el('label', { text: '冷氣外判支出（名稱自動用「冷氣」，排喺姐姐支出後面）' }), airAmt,
+      el('div', { class: 'cl-info', text: '家居清潔另有師傅到場嘅話，冷❄️ 會加喺師傅嗰個預約。' }),
+    ]);
+    const airBox = el('div', { class: 'cl-air' }, [
+      el('label', { class: 'cl-check' }, [airChk, '❄️ 連冷氣：冷❄️ 同日到場（加做預約嘅額外職工＋冷氣支出）']),
+      airInner,
+    ]);
+    airChk.addEventListener('change', () => { airInner.style.display = airChk.checked ? '' : 'none'; });
     // 家居清潔＋其他服務（混合單）：姐姐一個預約、師傅另一個預約
     const mixChk = el('input', { type: 'checkbox' });
     const techSel = el('select', null, [el('option', { value: '', text: '請選擇' })]
@@ -741,6 +756,7 @@
     const cleanParts = [];   // 單項服務時要收埋嘅清潔欄（喺下面砌面板時填入）
     function applyPest() {
       pestBox.style.display = isSingle() ? 'none' : '';
+      airBox.style.display = isSingle() ? 'none' : '';
       singleBox.style.display = isSingle() ? '' : 'none';
       const on = !isSingle() && pestChk.checked;
       pestInner.style.display = on ? '' : 'none';
@@ -879,6 +895,16 @@
         if (!pestTime.value) errs.push('請填滅蟲時間');
         if (pw && pestDate.value && pestTime.value) pest = { worker: { id: pw.id, name: pw.label.replace(/（.*$/, '') }, date: pestDate.value, time: pestTime.value };
       }
+      let aircon = null;
+      if (!single && airChk.checked) {
+        const av = Number(airVisit.value);
+        const aa = airAmt.value === '' ? null : Number(airAmt.value);
+        const nRows = Math.max(1, rowsBox.children.length);
+        if (pending) errs.push('清潔日期未定，冇清潔預約可以加冷❄️：請取消「連冷氣」，之後喺 CRM 自己加');
+        else if (!(av >= 1) || av % 1 !== 0 || av > nRows) errs.push('冷❄️ 跟第幾次上門要係 1 至 ' + nRows);
+        if (aa !== null && !(aa > 0)) errs.push('冷氣外判支出金額要大過 0（師傅現場收現金就留空）');
+        if (!errs.length) aircon = { visit: av, amount: aa === null ? null : Math.round(aa) };
+      }
       let tech = null;
       if (isHome() && mixChk.checked && !pending) {
         const tw = WORKERS.find(x => x.key === techSel.value);
@@ -924,6 +950,7 @@
             cleaning_pending: pending,
             day_contact: cName ? { name: cName, phone: cPhone } : null,
             tech_visit: tech,
+            aircon,
             expenses,
             note: noteIn.value.trim(),
           },
@@ -991,10 +1018,12 @@
       el('label', { text: '營業代表' }), salesSel,
       el('label', { text: '單類型' }), typeSel,
       ...cleanBlock,
+      airBox,
       pestBox,
       singleBox,
       el('label', { text: '補充' }), noteIn,
       el('div', { class: 'cl-info', text: '💡 有特別要俾姐姐睇嘅備註，可以每行開頭寫 [姐姐:]，嗰行就會出現喺派單群組。例如：[姐姐:] 客人有狗，到咗先打電話' }),
+      el('div', { class: 'cl-info', text: '❄️ 冷氣只收訂金（尾數師傅現場收）：寫一行「冷氣訂金每部200」，發票冷氣就會照部數收訂金。' }),
       msgBox, out,
       el('div', { class: 'cl-btns' }, [el('button', { type: 'button', text: '關閉', onclick: close }), el('button', { type: 'button', text: '－ 縮細睇對話', onclick: () => minimize() }), sendBtn]),
     ]);
